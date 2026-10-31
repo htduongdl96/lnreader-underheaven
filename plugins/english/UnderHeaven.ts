@@ -11,7 +11,12 @@ class UnderHeaven implements Plugin.PluginBase {
   name = 'Under Heaven';
   icon = 'src/en/underheaven/icon.png';
   site = 'https://under-heaven.com';
-  version = '1.0.1';
+  version = '1.0.2';
+  imageRequestInit: Plugin.ImageRequestInit = {
+    headers: {
+      Referer: 'https://under-heaven.com/',
+    },
+  };
 
   async popularNovels(
     pageNo: number,
@@ -151,9 +156,22 @@ class UnderHeaven implements Plugin.PluginBase {
     const body = await fetchText(this.site + chapterPath);
     const $ = loadCheerio(body);
 
-    const chapterText =
-      $('.chapter__content, .fictioneer-content, .entry-content').html() || '';
-    return chapterText;
+    const content = $('.chapter__content, .fictioneer-content, .entry-content');
+
+    // Normalize all chapter images for offline caching
+    content.find('img').each((i, el) => {
+      const $img = $(el);
+      const dataSrc = $img.attr('data-src') || $img.attr('data-original');
+      if (dataSrc) {
+        $img.attr('src', dataSrc);
+      }
+      const src = $img.attr('src');
+      if (src && src.startsWith('/')) {
+        $img.attr('src', this.site + src);
+      }
+    });
+
+    return content.html() || '';
   }
 
   async searchNovels(
