@@ -9,9 +9,9 @@ import dayjs from 'dayjs';
 class UnderHeaven implements Plugin.PluginBase {
   id = 'underheaven';
   name = 'Under Heaven';
-  icon = 'src/en/underheaven/icon.png'; // Need to provide an icon
+  icon = 'src/en/underheaven/icon.png';
   site = 'https://under-heaven.com';
-  version = '1.0.0';
+  version = '1.0.1';
 
   async popularNovels(
     pageNo: number,
@@ -20,19 +20,20 @@ class UnderHeaven implements Plugin.PluginBase {
       filters,
     }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
-    const url = `${this.site}/library/page/${pageNo}/`;
+    if (pageNo > 1) return [];
+
+    const url = `${this.site}/library/`;
     const body = await fetchText(url);
     const $ = loadCheerio(body);
 
     const novels: Plugin.NovelItem[] = [];
 
-    $('.card').each((i, el) => {
+    $('.uhd-card').each((i, el) => {
       const $el = $(el);
-      const name =
-        $el.find('.card__title a, h2 a, h3 a').text().trim() ||
-        $el.find('a').attr('title');
-      const url = $el.find('a').attr('href');
-      const cover = $el.find('img').attr('src') || defaultCover;
+      const a = $el.find('.uhd-card-body h3 a, a[href*="/story/"]').first();
+      const name = a.text().trim();
+      const url = a.attr('href');
+      const cover = $el.find('img.uhd-cover, img').attr('src') || defaultCover;
 
       if (name && url) {
         novels.push({
@@ -63,8 +64,9 @@ class UnderHeaven implements Plugin.PluginBase {
       $('.story__thumbnail-image, img.wp-post-image').attr('src') ||
       defaultCover;
 
-    // Synopsis can be under different classes depending on the fictioneer setup
-    novel.summary = $('.story__synopsis, .fictioneer-content, .story-synopsis')
+    novel.summary = $(
+      '.story__summary, .story__synopsis, .fictioneer-content, .story-synopsis',
+    )
       .text()
       .trim();
 
@@ -82,34 +84,60 @@ class UnderHeaven implements Plugin.PluginBase {
 
     const genres: string[] = [];
     $('a[href*="/genre/"]').each((i, el) => {
-      genres.push($(el).text().trim());
+      const genre = $(el).text().trim();
+      if (genre && !genres.includes(genre)) {
+        genres.push(genre);
+      }
     });
     novel.genres = genres.join(', ');
 
     const chapters: Plugin.ChapterItem[] = [];
 
-    // Links to chapters within the story
-    $(`a[href*="${novelPath}"]`).each((i, el) => {
-      const url = $(el).attr('href');
-      const name = $(el).text().trim();
+    $('.story__chapters')
+      .find('.chapter-group__list-item-link, a[href*="/story/"]')
+      .each((i, el) => {
+        const url = $(el).attr('href');
+        const name = $(el).text().trim();
+        const dateStr = $(el).parent().find('time').attr('datetime');
+        const releaseTime = dateStr
+          ? isNaN(Number(dateStr))
+            ? dateStr
+            : dayjs.unix(Number(dateStr)).format('YYYY-MM-DD')
+          : undefined;
 
-      // Exclude comments, page links, or the story link itself
-      if (
-        url &&
-        name &&
-        !name.includes('Comment') &&
-        url.includes(novelPath) &&
-        url !== this.site + novelPath &&
-        !url.includes('#') &&
-        !url.includes('?')
-      ) {
-        chapters.push({
-          name,
-          path: url.replace(this.site, ''),
-          chapterNumber: chapters.length + 1,
-        });
-      }
-    });
+        if (url && name && !url.includes('#') && !url.includes('?')) {
+          chapters.push({
+            name,
+            path: url.replace(this.site, ''),
+            releaseTime: releaseTime || null,
+            chapterNumber: chapters.length + 1,
+          });
+        }
+      });
+
+    // Fallback if .story__chapters didn't match anything
+    if (chapters.length === 0) {
+      $(`a[href*="${novelPath}"]`).each((i, el) => {
+        const url = $(el).attr('href');
+        const name = $(el).text().trim();
+
+        if (
+          url &&
+          name &&
+          !name.includes('Comment') &&
+          url.includes(novelPath) &&
+          url !== this.site + novelPath &&
+          !url.includes('#') &&
+          !url.includes('?')
+        ) {
+          chapters.push({
+            name,
+            path: url.replace(this.site, ''),
+            chapterNumber: chapters.length + 1,
+          });
+        }
+      });
+    }
 
     // Deduplicate
     const uniqueChapters = new Map<string, Plugin.ChapterItem>();
@@ -123,7 +151,6 @@ class UnderHeaven implements Plugin.PluginBase {
     const body = await fetchText(this.site + chapterPath);
     const $ = loadCheerio(body);
 
-    // Fictioneer chapter content usually in .fictioneer-content or .chapter__content
     const chapterText =
       $('.chapter__content, .fictioneer-content, .entry-content').html() || '';
     return chapterText;
@@ -133,32 +160,50 @@ class UnderHeaven implements Plugin.PluginBase {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const url = `${this.site}/page/${pageNo}/?s=${encodeURIComponent(searchTerm)}`;
-    const body = await fetchText(url);
-    const $ = loadCheerio(body);
+    try {
+      const endpoint = `${this.site}/wp-admin/admin-ajax.php`;
+      const formData = new URLSearchParams();
+      formData.append('action', 'uhd_search');
+      formData.append('s', searchTerm);
+      formData.append('mode', 'novels');
+      formData.append('page', pageNo.toString());
 
-    const novels: Plugin.NovelItem[] = [];
+      const res = await fetchApi(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: formData.toString(),
+      });
 
-    // Assuming search results follow similar structure
-    $('.card, article').each((i, el) => {
-      const $el = $(el);
-      const name =
-        $el.find('.card__title a, h2 a, h3 a').text().trim() ||
-        $el.find('a').attr('title');
-      const url = $el.find('a').attr('href');
-      const cover = $el.find('img').attr('src') || defaultCover;
+      if (res.ok) {
+        const data = (await res.json()) as {
+          success?: boolean;
+          data?: {
+            hits?: Array<{
+              id: number;
+              title: string;
+              url: string;
+              cover?: string;
+            }>;
+          };
+        };
 
-      // Ensure it is a story link
-      if (name && url && url.includes('/story/')) {
-        novels.push({
-          name,
-          cover,
-          path: url.replace(this.site, ''),
-        });
+        if (data.success && Array.isArray(data.data?.hits)) {
+          return data.data.hits.map(hit => ({
+            name: hit.title,
+            path: hit.url.replace(this.site, ''),
+            cover: hit.cover || defaultCover,
+          }));
+        }
       }
-    });
+    } catch {
+      // Fallback to library search
+    }
 
-    return novels;
+    const novels = await this.popularNovels(1, {} as any);
+    const term = searchTerm.toLowerCase();
+    return novels.filter(novel => novel.name.toLowerCase().includes(term));
   }
 
   resolveUrl = (path: string, isNovel?: boolean) => this.site + path;

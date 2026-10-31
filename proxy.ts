@@ -4,7 +4,9 @@ import { FetchMode, ServerSetting } from './src/types/types';
 import { Connect } from 'vite';
 import httpProxy from 'http-proxy';
 import { exec } from 'child_process';
-import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from 'zlib';
+import { brotliDecompressSync, gunzipSync } from 'zlib';
+import * as zlib from 'zlib';
+const zstdDecompressSync = (zlib as any).zstdDecompressSync;
 
 const proxy = httpProxy.createProxyServer({});
 
